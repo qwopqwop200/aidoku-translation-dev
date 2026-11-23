@@ -1,8 +1,8 @@
 import Foundation
 
-// Mac host stand-ins for app-only symbols referenced by the V2 compile closure.
+// Mac host stand-ins for app-only symbols referenced by the pipeline compile closure.
 
-/// The app's reader diagnostics sink is not part of the V2 host; legacy
+/// The app's reader diagnostics sink is not part of the pipeline host; legacy
 /// translation transport calls are accepted and dropped.
 enum ReaderTranslationDiagnostics {
     static func record(_ event: String, page: Int = -1, count: Int = 0, code: Int = 0,
@@ -10,7 +10,7 @@ enum ReaderTranslationDiagnostics {
 }
 
 /// Content-free timing hooks of the legacy TranslationService (app file log);
-/// the V2 host records its own per-stage timings instead.
+/// the pipeline host records its own per-stage timings instead.
 enum TranslationPerformanceDiagnostics {
     static func clientPhaseCompleted(phase: String, segmentCount: Int, elapsedMilliseconds: Double) {}
     static func transportCompleted(segmentCount: Int, responseBytes: Int, statusCode: Int,

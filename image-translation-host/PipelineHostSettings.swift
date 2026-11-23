@@ -6,13 +6,13 @@ import Foundation
 // on its own. Precedence: CLI arguments > shell environment > .env > defaults.
 // The API key is resolved here but never printed, logged or written.
 
-struct V2HostError: Error, CustomStringConvertible {
+struct PipelineHostError: Error, CustomStringConvertible {
     let description: String
     init(_ text: String) { description = text }
 }
 
 /// Small dotenv reader: data only, with no shell execution or variable expansion.
-enum V2DotEnv {
+enum PipelineDotEnv {
     static func parse(_ text: String) throws -> [String: String] {
         var result: [String: String] = [:]
         for (index, raw) in text.components(separatedBy: .newlines).enumerated() {
@@ -20,7 +20,7 @@ enum V2DotEnv {
             if line.isEmpty || line.hasPrefix("#") { continue }
             if line.hasPrefix("export ") { line = String(line.dropFirst(7)).trimmingCharacters(in: .whitespaces) }
             // The message names the line only; the value may be a credential.
-            let invalid = V2HostError("Invalid .env syntax at line \(index + 1)")
+            let invalid = PipelineHostError("Invalid .env syntax at line \(index + 1)")
             guard let equal = line.firstIndex(of: "=") else { throw invalid }
             let key = String(line[..<equal]).trimmingCharacters(in: .whitespaces)
             guard key.range(of: "^[A-Za-z_][A-Za-z0-9_]*$", options: .regularExpression) != nil else { throw invalid }
@@ -55,7 +55,7 @@ enum V2DotEnv {
 }
 
 /// Supplies the resolved API key to RemoteTranslationClient at request time.
-struct V2HostCredentialStore: TranslationCredentialProviding {
+struct PipelineHostCredentialStore: TranslationCredentialProviding {
     let account: String
     let secret: String
     func secret(for account: String) throws -> String {
@@ -64,8 +64,8 @@ struct V2HostCredentialStore: TranslationCredentialProviding {
     }
 }
 
-enum V2HostMode: String {
-    /// S1-S10 with the real provider (S5 through V2Translation / RemoteTranslationClient).
+enum PipelineHostMode: String {
+    /// S1-S10 with the real provider (S5 through PipelineTranslation / RemoteTranslationClient).
     case live
     /// S1-S10 with saved translations; no provider call.
     case replay
@@ -73,10 +73,10 @@ enum V2HostMode: String {
     case ocrOnly = "ocr-only"
 }
 
-struct V2HostSettings {
+struct PipelineHostSettings {
     static let defaultManifest = "pipeline-generalization-20261117/evaluation-audit/CANONICAL-GROUPED-SOURCE-MANIFEST.json"
     static let readingDirections = ["rightToLeft", "leftToRight", "topToBottom"]
-    /// The app caps image-attached provider calls at three (ReaderTranslationService.translateV2).
+    /// The app caps image-attached provider calls at three (ReaderTranslationService.translatePipeline).
     static let maximumProviderConcurrency = 3
 
     var images: [(id: String, path: String)] = []
@@ -107,7 +107,7 @@ struct V2HostSettings {
     /// Resolved API key; never printed or written.
     fileprivate(set) var credential = ""
 
-    var mode: V2HostMode { ocrOnly ? .ocrOnly : replay != nil ? .replay : .live }
+    var mode: PipelineHostMode { ocrOnly ? .ocrOnly : replay != nil ? .replay : .live }
 
     var configuration: RemoteTranslationConfiguration {
         RemoteTranslationConfiguration(provider: .custom, apiProtocol: apiProtocol, baseURL: baseURL, model: model,
@@ -116,7 +116,7 @@ struct V2HostSettings {
             allowsInsecureLocalhostForDevelopment: allowLocalHTTP)
     }
 
-    var credentialStore: V2HostCredentialStore { V2HostCredentialStore(account: keyEnv, secret: credential) }
+    var credentialStore: PipelineHostCredentialStore { PipelineHostCredentialStore(account: keyEnv, secret: credential) }
 
     /// Scheme and host of the provider endpoint (never the path, query or key).
     var endpointHost: String? {
@@ -145,8 +145,8 @@ struct V2HostSettings {
         return value
     }
 
-    static func parse(_ arguments: [String], environment: [String: String], root: URL) throws -> V2HostSettings {
-        var settings = V2HostSettings()
+    static func parse(_ arguments: [String], environment: [String: String], root: URL) throws -> PipelineHostSettings {
+        var settings = PipelineHostSettings()
         var manifest = root.deletingLastPathComponent().appendingPathComponent(defaultManifest)
         var lists: [String] = []
         var inputs: [String] = []
@@ -156,37 +156,37 @@ struct V2HostSettings {
             switch value.lowercased() {
             case "true", "1", "yes", "on": return true
             case "false", "0", "no", "off": return false
-            default: throw V2HostError("Invalid boolean setting: \(key)")
+            default: throw PipelineHostError("Invalid boolean setting: \(key)")
             }
         }
         func integer(_ text: String, _ name: String, _ range: ClosedRange<Int>) throws -> Int {
             guard let value = Int(text), range.contains(value) else {
-                throw V2HostError("\(name) must be an integer in \(range.lowerBound)...\(range.upperBound)")
+                throw PipelineHostError("\(name) must be an integer in \(range.lowerBound)...\(range.upperBound)")
             }
             return value
         }
         func seconds(_ text: String, _ name: String) throws -> Double {
             guard let value = Double(text), value.isFinite, value > 0,
                   value <= RemoteTranslationConfiguration.maximumTimeout else {
-                throw V2HostError("\(name) must be a positive number of seconds")
+                throw PipelineHostError("\(name) must be a positive number of seconds")
             }
             return value
         }
         func generation(_ text: String, _ name: String) throws -> UInt64 {
-            guard let value = UInt64(text) else { throw V2HostError("\(name) must be a nonnegative integer") }
+            guard let value = UInt64(text) else { throw PipelineHostError("\(name) must be a nonnegative integer") }
             return value
         }
         func protocolValue(_ text: String, _ name: String) throws -> RemoteTranslationProtocol {
-            guard let value = RemoteTranslationProtocol(rawValue: text) else { throw V2HostError("Invalid \(name)") }
+            guard let value = RemoteTranslationProtocol(rawValue: text) else { throw PipelineHostError("Invalid \(name)") }
             return value
         }
         func reasoning(_ text: String, _ name: String) throws -> OpenAIReasoningEffort {
-            guard let value = OpenAIReasoningEffort(rawValue: text) else { throw V2HostError("Invalid \(name)") }
+            guard let value = OpenAIReasoningEffort(rawValue: text) else { throw PipelineHostError("Invalid \(name)") }
             return value
         }
         func direction(_ text: String, _ name: String) throws -> String {
             guard readingDirections.contains(text) else {
-                throw V2HostError("\(name) must be one of \(readingDirections.joined(separator: ", "))")
+                throw PipelineHostError("\(name) must be one of \(readingDirections.joined(separator: ", "))")
             }
             return text
         }
@@ -222,7 +222,7 @@ struct V2HostSettings {
         var index = 0
         func value() throws -> String {
             index += 1
-            guard index < arguments.count else { throw V2HostError("\(arguments[index - 1]) needs a value") }
+            guard index < arguments.count else { throw PipelineHostError("\(arguments[index - 1]) needs a value") }
             return arguments[index]
         }
         while index < arguments.count {
@@ -259,7 +259,7 @@ struct V2HostSettings {
                 index = arguments.count
                 continue
             default:
-                guard !argument.hasPrefix("-") else { throw V2HostError("Unknown option: \(argument)") }
+                guard !argument.hasPrefix("-") else { throw PipelineHostError("Unknown option: \(argument)") }
                 inputs.append(argument)
             }
             index += 1
@@ -268,31 +268,31 @@ struct V2HostSettings {
         settings.credential = environment[settings.keyEnv] ?? ""
 
         guard !(settings.ocrOnly && settings.replay != nil) else {
-            throw V2HostError("Choose either --ocr-only or --replay-translations")
+            throw PipelineHostError("Choose either --ocr-only or --replay-translations")
         }
         guard !settings.fillUnmatched || settings.replay != nil else {
-            throw V2HostError("--replay-fill-unmatched needs --replay-translations")
+            throw PipelineHostError("--replay-fill-unmatched needs --replay-translations")
         }
-        // V2 always uses the manga recognizer (Japanese and Chinese source text).
+        // The pipeline always uses the manga recognizer (Japanese and Chinese source text).
         let source = settings.sourceLanguage == "zh-Hans" || settings.sourceLanguage == "zh-Hant" ? "zh" : settings.sourceLanguage
         guard ["auto", "ja", "zh"].contains(source) else {
-            throw V2HostError("The V2 manga recognizer supports only Japanese and Chinese source text; "
+            throw PipelineHostError("The pipeline's manga recognizer supports only Japanese and Chinese source text; "
                 + "choose ja, zh-Hans, zh-Hant or auto.")
         }
         try RemoteTranslationRequest(sourceLanguage: settings.sourceLanguage, targetLanguage: settings.targetLanguage,
                                      sourceText: "validation").validate()
         if settings.mode == .live {
             guard !settings.baseURL.isEmpty, !settings.model.isEmpty else {
-                throw V2HostError("Live translation needs --base-url and --model (or AIDOKU_TRANSLATION_BASE_URL / "
+                throw PipelineHostError("Live translation needs --base-url and --model (or AIDOKU_TRANSLATION_BASE_URL / "
                     + "AIDOKU_TRANSLATION_MODEL in the shell or .env); use --ocr-only or --replay-translations offline")
             }
             _ = try settings.configuration.validatedEndpoint()
             guard !settings.credential.isEmpty else {
-                throw V2HostError("Missing API key: set \(settings.keyEnv) in the shell or .env")
+                throw PipelineHostError("Missing API key: set \(settings.keyEnv) in the shell or .env")
             }
             guard settings.credential.utf8.count <= 16 * 1024,
                   !settings.credential.contains(where: { $0 == "\n" || $0 == "\r" || $0 == "\0" }) else {
-                throw V2HostError("The API key in \(settings.keyEnv) is malformed")
+                throw PipelineHostError("The API key in \(settings.keyEnv) is malformed")
             }
         }
 
@@ -301,7 +301,7 @@ struct V2HostSettings {
         for input in inputs { collected += try expand(input) }
         for list in lists { collected += try readList(URL(fileURLWithPath: list)) }
         if let split = settings.split {
-            guard ["dev", "train", "test"].contains(split) else { throw V2HostError("--split must be dev, train or test") }
+            guard ["dev", "train", "test"].contains(split) else { throw PipelineHostError("--split must be dev, train or test") }
             let data = try Data(contentsOf: manifest)
             let pages = ((try JSONSerialization.jsonObject(with: data)) as? [String: Any])?["pages"] as? [[String: Any]] ?? []
             for page in pages where page["split"] as? String == split {
@@ -310,7 +310,7 @@ struct V2HostSettings {
         }
         settings.images = unique(collected)
         if let limit = settings.limit { settings.images = Array(settings.images.prefix(limit)) }
-        guard !settings.images.isEmpty else { throw V2HostError("No input pages") }
+        guard !settings.images.isEmpty else { throw PipelineHostError("No input pages") }
         return settings
     }
 
@@ -325,7 +325,7 @@ struct V2HostSettings {
     static func expand(_ path: String) throws -> [(id: String, path: String)] {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else {
-            throw V2HostError("Input does not exist: \(path)")
+            throw PipelineHostError("Input does not exist: \(path)")
         }
         guard isDirectory.boolValue else { return [(pageID(for: path), path)] }
         return try FileManager.default.contentsOfDirectory(atPath: path).sorted()
@@ -345,17 +345,17 @@ struct V2HostSettings {
         }
         if list.pathExtension.lowercased() == "json" {
             guard let items = (try JSONSerialization.jsonObject(with: data)) as? [Any] else {
-                throw V2HostError("List must be a JSON array: \(list.path)")
+                throw PipelineHostError("List must be a JSON array: \(list.path)")
             }
             return try items.flatMap { item -> [(id: String, path: String)] in
                 if let path = item as? String { return try expand(resolve(path)) }
                 guard let object = item as? [String: Any], let path = object["image_path"] as? String else {
-                    throw V2HostError("Invalid list entry in \(list.path)")
+                    throw PipelineHostError("Invalid list entry in \(list.path)")
                 }
                 return [((object["page_id"] as? String) ?? pageID(for: path), resolve(path))]
             }
         }
-        guard let text = String(data: data, encoding: .utf8) else { throw V2HostError("List must be UTF-8: \(list.path)") }
+        guard let text = String(data: data, encoding: .utf8) else { throw PipelineHostError("List must be UTF-8: \(list.path)") }
         return try text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && !$0.hasPrefix("#") }.flatMap { try expand(resolve($0)) }
     }

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""End-to-end metrics for a V2 pipeline run (Scripts/image-translation.swift) on one manifest split.
+"""End-to-end metrics for a pipeline run (Scripts/image-translation.swift) on one manifest split.
 
-- detection: one-to-one Hungarian recall/precision at polygon IoU 0.5/0.7 of V2 block lines against
+- detection: one-to-one Hungarian recall/precision at polygon IoU 0.5/0.7 of pipeline block lines against
   canonical, optimization-required individual_premerge_bbox GT (ported from the gtopt detection harness).
 - grouping: pairwise P/R/F1, purity, exact-group rate and contaminated groups over lines assigned to
   merged_bbox regions (>= 50% of the line box inside; 6 not-required groups excluded; gtopt grouping harness).
 - translation coverage, page failures, per-stage timing median/p90.
 
 TEST is refused unless --allow-test is given (final one-shot run only).
-Usage: python3 Scripts/v2/eval.py RUN_DIR [--split dev] [--out RUN_DIR/eval.json]
+Usage: python3 Scripts/pipeline/eval.py RUN_DIR [--split dev] [--out RUN_DIR/eval.json]
 """
 import argparse
 import collections

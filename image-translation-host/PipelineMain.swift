@@ -5,36 +5,36 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-// Mac host entry for the V2 page-translation pipeline:
+// Mac host entry for the page-translation pipeline:
 //   swift Scripts/image-translation.swift [options] <image|folder ...> [--list FILE]
-// Options and settings: Scripts/image-translation/help.txt and V2HostSettings.swift.
-// Modes: live (default; real provider through V2Translation), --replay-translations
+// Options and settings: Scripts/image-translation/help.txt and PipelineHostSettings.swift.
+// Modes: live (default; real provider through PipelineTranslation), --replay-translations
 // (saved translations, no provider call) and --ocr-only (S1-S4, no LLM/render).
 
-/// Saved translations for `--replay-translations`: a legacy run (`page-index.json`) or a V2 run (`pages/*.json`).
-struct V2HostReplay: Sendable {
-    private let legacy: V2TranslationReplay?
+/// Saved translations for `--replay-translations`: a legacy run (`page-index.json`) or a pipeline run (`pages/*.json`).
+struct PipelineHostReplay: Sendable {
+    private let legacy: PipelineTranslationReplay?
     private let pages: URL?
 
     init(root: URL) throws {
         if FileManager.default.fileExists(atPath: root.appendingPathComponent("page-index.json").path) {
-            legacy = try V2TranslationReplay(root: root)
+            legacy = try PipelineTranslationReplay(root: root)
             pages = nil
         } else if FileManager.default.fileExists(atPath: root.appendingPathComponent("pages").path) {
             legacy = nil
             pages = root.appendingPathComponent("pages")
         } else {
-            throw V2HostError("--replay-translations needs a saved run with page-index.json or pages/")
+            throw PipelineHostError("--replay-translations needs a saved run with page-index.json or pages/")
         }
     }
 
     /// Saved regions in page pixels, or nil when the page was not saved.
-    func entries(pageID: String) -> [V2TranslationReplay.Entry]? {
+    func entries(pageID: String) -> [PipelineTranslationReplay.Entry]? {
         if let legacy { return legacy.entries(pageID: pageID) }
         guard let pages, let data = try? Data(contentsOf: pages.appendingPathComponent(pageID + ".json")),
-              let record = try? JSONDecoder().decode(V2Main.PageRecord.self, from: data) else { return nil }
+              let record = try? JSONDecoder().decode(PipelineMain.PageRecord.self, from: data) else { return nil }
         return record.blocks.map { block in
-            V2TranslationReplay.Entry(id: String(block.id), source: block.sourceText, rect: block.bounds,
+            PipelineTranslationReplay.Entry(id: String(block.id), source: block.sourceText, rect: block.bounds,
                                       translation: block.translation, role: block.role.rawValue)
         }
     }
@@ -42,7 +42,7 @@ struct V2HostReplay: Sendable {
 
 @main
 @available(macOS 15.0, *)
-enum V2Main {
+enum PipelineMain {
     static func main() async {
         do { exit(try await execute()) } catch {
             FileHandle.standardError.write(Data("image-translation: \(error)\n".utf8))
@@ -52,22 +52,22 @@ enum V2Main {
 
     static func log(_ text: String) { FileHandle.standardError.write(Data((text + "\n").utf8)) }
 
-    /// Compiles the V2 model set into a private bundle (cached by package path/size/mtime).
+    /// Compiles the pipeline model set into a private bundle (cached by package path/size/mtime).
     static func prepareBundle(root: URL, cache: URL) throws -> Bundle {
         let bundle = cache.appendingPathComponent("Models.bundle")
         let resources = bundle.appendingPathComponent("Contents/Resources")
         try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
-        let plist: [String: Any] = ["CFBundleIdentifier": "app.aidoku.ImageTranslationV2Models", "CFBundlePackageType": "BNDL"]
+        let plist: [String: Any] = ["CFBundleIdentifier": "app.aidoku.ImageTranslationPipelineModels", "CFBundlePackageType": "BNDL"]
         try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
             .write(to: bundle.appendingPathComponent("Contents/Info.plist"))
         let source = root.appendingPathComponent("Aidoku/Resources/Translation")
-        for name in [V2Models.detectorResourceName, V2RecognitionEngine.modelResourceName,
-                     V2RFDETRModel.resourceName, V2AOTModel.resourceName, V2MaskNet.resourceName] {
+        for name in [PipelineModels.detectorResourceName, PipelineRecognitionEngine.modelResourceName,
+                     PipelineRFDETRModel.resourceName, PipelineAOTModel.resourceName, PipelineMaskNet.resourceName] {
             let package = source.appendingPathComponent(name + ".mlpackage")
             let destination = resources.appendingPathComponent(name + ".mlmodelc")
             guard let enumerator = FileManager.default.enumerator(at: package,
                 includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey]) else {
-                throw V2HostError("model package not found: \(package.path)")
+                throw PipelineHostError("model package not found: \(package.path)")
             }
             var entries: [String] = []
             for case let file as URL in enumerator {
@@ -87,27 +87,27 @@ enum V2Main {
                 try signature.write(to: stamp, atomically: true, encoding: .utf8)
             }
         }
-        for file in [V2RecognitionEngine.dictionaryResourceName + ".deflate", V2RecognitionEngine.languageModelResourceName + ".bin"] {
+        for file in [PipelineRecognitionEngine.dictionaryResourceName + ".deflate", PipelineRecognitionEngine.languageModelResourceName + ".bin"] {
             let target = resources.appendingPathComponent(file)
             if !FileManager.default.fileExists(atPath: target.path) {
                 try FileManager.default.copyItem(at: source.appendingPathComponent(file), to: target)
             }
         }
-        guard let loaded = Bundle(path: bundle.path) else { throw V2HostError("cannot open model bundle") }
+        guard let loaded = Bundle(path: bundle.path) else { throw PipelineHostError("cannot open model bundle") }
         return loaded
     }
 
     static func loadImage(_ path: String) throws -> CGImage {
         guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw V2HostError("cannot decode \(path)") }
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw PipelineHostError("cannot decode \(path)") }
         return image
     }
 
     static func writePNG(_ image: CGImage, to url: URL) throws {
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
-        else { throw V2HostError("cannot write \(url.path)") }
+        else { throw PipelineHostError("cannot write \(url.path)") }
         CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else { throw V2HostError("cannot write \(url.path)") }
+        guard CGImageDestinationFinalize(destination) else { throw PipelineHostError("cannot write \(url.path)") }
     }
 
     /// The page JPEG sent with the provider request; same policy as the app's
@@ -144,8 +144,8 @@ enum V2Main {
         var mode: String?
         var width: Int
         var height: Int
-        var blocks: [V2Block]
-        var placed: [V2PlacedText]
+        var blocks: [PipelineBlock]
+        var placed: [PipelinePlacedText]
         var timings: [String: Double]
         var failure: String?
         var translatedBlocks: Int?
@@ -165,7 +165,7 @@ enum V2Main {
         return sorted[low] + (sorted[high] - sorted[low]) * (position - Double(low))
     }
 
-    static func syntheticTranslation(_ block: V2Block) -> String {
+    static func syntheticTranslation(_ block: PipelineBlock) -> String {
         let syllables = Array("가나다라마바사아자차카타파하")
         let count = max(1, Int((Double(block.sourceText.count) * 0.8).rounded()))
         return String((0..<count).map { syllables[$0 % syllables.count] })
@@ -174,46 +174,46 @@ enum V2Main {
     /// Returns the process exit status: 0 when every page finished without a failure, 1 otherwise.
     static func execute() async throws -> Int32 {
         let shell = ProcessInfo.processInfo.environment
-        guard let rootPath = shell["AIDOKU_PIPELINE_ROOT"] else { throw V2HostError("AIDOKU_PIPELINE_ROOT not set") }
+        guard let rootPath = shell["AIDOKU_PIPELINE_ROOT"] else { throw PipelineHostError("AIDOKU_PIPELINE_ROOT not set") }
         let root = URL(fileURLWithPath: rootPath)
-        let environment = try V2DotEnv.merged(root: root, environment: shell)
-        let settings = try V2HostSettings.parse(Array(CommandLine.arguments.dropFirst()), environment: environment, root: root)
+        let environment = try PipelineDotEnv.merged(root: root, environment: shell)
+        let settings = try PipelineHostSettings.parse(Array(CommandLine.arguments.dropFirst()), environment: environment, root: root)
         if settings.printSettings {
             let data = try JSONSerialization.data(withJSONObject: settings.describe(), options: [.prettyPrinted, .sortedKeys])
             print(String(decoding: data, as: UTF8.self))
             return 0
         }
         let mode = settings.mode
-        let cache = URL(fileURLWithPath: shell["AIDOKU_V2_CACHE"] ?? root.appendingPathComponent("build/image-translation-v2").path)
+        let cache = URL(fileURLWithPath: shell["AIDOKU_PIPELINE_CACHE"] ?? root.appendingPathComponent("build/image-translation-host").path)
         let output = settings.output ?? root.deletingLastPathComponent()
             .appendingPathComponent("output/image-translation/run-\(UUID().uuidString)")
         let pagesDirectory = output.appendingPathComponent("pages")
         try FileManager.default.createDirectory(at: pagesDirectory, withIntermediateDirectories: true)
-        let replay = try settings.replay.map { try V2HostReplay(root: $0) }
-        let direction = V2ReadingDirection(rawValue: settings.readingDirection) ?? .rightToLeft
+        let replay = try settings.replay.map { try PipelineHostReplay(root: $0) }
+        let direction = PipelineReadingDirection(rawValue: settings.readingDirection) ?? .rightToLeft
 
         let loadStart = DispatchTime.now().uptimeNanoseconds
         let bundle = try prepareBundle(root: root, cache: cache)
-        // AIDOKU_V2_DETECTORS / AIDOKU_V2_INPAINTERS override the resident pool sizes (default 2/2).
+        // AIDOKU_PIPELINE_DETECTORS / AIDOKU_PIPELINE_INPAINTERS override the resident pool sizes (default 2/2).
         let pool = { (name: String) in max(1, Int(shell[name] ?? "") ?? 2) }
-        let models = try V2Models.load(bundle: bundle, detectorInstances: pool("AIDOKU_V2_DETECTORS"),
-                                       inpainterInstances: pool("AIDOKU_V2_INPAINTERS"))
+        let models = try PipelineModels.load(bundle: bundle, detectorInstances: pool("AIDOKU_PIPELINE_DETECTORS"),
+                                       inpainterInstances: pool("AIDOKU_PIPELINE_INPAINTERS"))
         try await models.warmUp()
-        let loadMilliseconds = V2Pipeline.milliseconds(since: loadStart)
+        let loadMilliseconds = TranslationPipeline.milliseconds(since: loadStart)
         log("Models resident in \(Int(loadMilliseconds)) ms; \(settings.images.count) page(s), jobs \(settings.jobs), mode \(mode.rawValue)")
 
         let client = RemoteTranslationClient(credentialStore: settings.credentialStore)
         let configuration = settings.configuration
         // Bounds concurrent provider calls (the app's shared limiter caps page calls at three).
-        let gate = V2InstancePool([Void](repeating: (), count: settings.providerConcurrency))
+        let gate = PipelineInstancePool([Void](repeating: (), count: settings.providerConcurrency))
         let sourceLanguage = settings.sourceLanguage, targetLanguage = settings.targetLanguage
         let fillUnmatched = settings.fillUnmatched
         let delay = settings.translateDelay
         let writePNGs = settings.writePNG && mode != .ocrOnly
 
         /// S5 replay: the saved translations matched onto `blocks` (synthetic text for the rest with fillUnmatched).
-        @Sendable func replayed(_ pageID: String, _ blocks: [V2Block]) -> [V2Block] {
-            let matched = V2TranslationReplay.apply(replay?.entries(pageID: pageID) ?? [], to: blocks)
+        @Sendable func replayed(_ pageID: String, _ blocks: [PipelineBlock]) -> [PipelineBlock] {
+            let matched = PipelineTranslationReplay.apply(replay?.entries(pageID: pageID) ?? [], to: blocks)
             guard fillUnmatched else { return matched }
             return matched.map { block in
                 guard block.translation == nil, block.role != .background else { return block }
@@ -223,7 +223,7 @@ enum V2Main {
             }
         }
         /// S5 for one page. `jpeg` is encoded concurrently with S1-S4 (live mode only).
-        func translator(for jpeg: Task<Data, Error>?) -> V2Translator {
+        func translator(for jpeg: Task<Data, Error>?) -> PipelineTranslator {
             { page, blocks in
                 switch mode {
                 case .ocrOnly:
@@ -232,10 +232,10 @@ enum V2Main {
                     if delay > 0 { try await Task.sleep(nanoseconds: delay * 1_000_000) }
                     return replayed(page.id, blocks)
                 case .live:
-                    guard !V2Translation.translatable(blocks).isEmpty else { return blocks }
+                    guard !PipelineTranslation.translatable(blocks).isEmpty else { return blocks }
                     let image = try await jpeg?.value
                     return try await gate.with { _ in
-                        try await V2Translation.translate(blocks, pageSize: CGSize(width: page.width, height: page.height),
+                        try await PipelineTranslation.translate(blocks, pageSize: CGSize(width: page.width, height: page.height),
                             client: client, configuration: configuration, sourceLanguage: sourceLanguage,
                             targetLanguage: targetLanguage, imageJPEG: image)
                     }
@@ -244,11 +244,11 @@ enum V2Main {
         }
         // S6/S7 speculate on the blocks S5 will paint, as in the app: none in OCR-only (so no
         // erase/inpaint/render runs) and the replayed paint set in replay.
-        func hooks(_ pageID: String) -> V2PipelineHooks {
+        func hooks(_ pageID: String) -> PipelineHooks {
             switch mode {
-            case .ocrOnly: V2PipelineHooks(predictTranslated: { _ in [] })
-            case .replay: V2PipelineHooks(predictTranslated: { Set(replayed(pageID, $0).filter(V2Layout.isPaintable).map(\.id)) })
-            case .live: V2PipelineHooks()
+            case .ocrOnly: PipelineHooks(predictTranslated: { _ in [] })
+            case .replay: PipelineHooks(predictTranslated: { Set(replayed(pageID, $0).filter(PipelineLayout.isPaintable).map(\.id)) })
+            case .live: PipelineHooks()
             }
         }
 
@@ -256,7 +256,7 @@ enum V2Main {
         var records = [PageRecord?](repeating: nil, count: settings.images.count)
         var completed = 0
         // PNG/JSON writes run on their own executors, so a finished page frees its slot at once.
-        let writers = V2InstancePool((0..<settings.writers).map { V2SerialExecutor(label: "Aidoku.V2.Writer\($0)") })
+        let writers = PipelineInstancePool((0..<settings.writers).map { PipelineSerialExecutor(label: "Aidoku.Pipeline.Writer\($0)") })
         var writes: [(Int, Task<Double, Error>)] = []
         try await withThrowingTaskGroup(of: (Int, PageRecord, CGImage?).self) { group in
             var next = 0
@@ -275,8 +275,8 @@ enum V2Main {
                         try translationJPEG(image)
                     } : nil
                     defer { jpeg?.cancel() }
-                    let page = V2Page(id: item.id, image: image, readingDirection: direction)
-                    let result = await V2Pipeline.run(page, models: models, translate: translator(for: jpeg), hooks: hooks(item.id))
+                    let page = PipelinePage(id: item.id, image: image, readingDirection: direction)
+                    let result = await TranslationPipeline.run(page, models: models, translate: translator(for: jpeg), hooks: hooks(item.id))
                     var record = PageRecord(pageID: item.id, image: item.path, mode: mode.rawValue,
                         width: page.width, height: page.height, blocks: result.blocks, placed: result.placed,
                         timings: result.timings.stages, failure: result.failure,
@@ -286,8 +286,8 @@ enum V2Main {
                         let entries = replay?.entries(pageID: item.id)
                         record.replayAvailable = entries != nil
                         if let entries {
-                            let cleared = result.blocks.map { block -> V2Block in var b = block; b.translation = nil; return b }
-                            let saved = V2TranslationReplay.match(entries, to: cleared)
+                            let cleared = result.blocks.map { block -> PipelineBlock in var b = block; b.translation = nil; return b }
+                            let saved = PipelineTranslationReplay.match(entries, to: cleared)
                             let savedIDs = Set(saved.blocks.filter { $0.translation != nil }.map(\.id))
                             record.replayMatched = savedIDs.count
                             record.replayLegacyRegions = entries.count
@@ -314,24 +314,24 @@ enum V2Main {
                             if encodesPNG, let finalImage {
                                 try writePNG(finalImage, to: pagesDirectory.appendingPathComponent(record.pageID + ".png"))
                             }
-                            return V2Pipeline.milliseconds(since: start)
+                            return TranslationPipeline.milliseconds(since: start)
                         }
                     }
                 }))
-                let total = record.timings[V2Pipeline.Stage.nonLLM] ?? 0
+                let total = record.timings[TranslationPipeline.Stage.nonLLM] ?? 0
                 log("[\(completed)/\(settings.images.count)] \(record.pageID) blocks \(record.blocks.count) "
                     + "non-LLM \(Int(total)) ms" + (record.failure.map { " FAIL \($0)" } ?? ""))
                 submit()
             }
         }
-        let pagesWall = V2Pipeline.milliseconds(since: runStart)
+        let pagesWall = TranslationPipeline.milliseconds(since: runStart)
         var writeMilliseconds: [Double] = []
         for (index, write) in writes {
             let elapsed = try await write.value
             records[index]?.writeMilliseconds = elapsed
             writeMilliseconds.append(elapsed)
         }
-        let wall = V2Pipeline.milliseconds(since: runStart)
+        let wall = TranslationPipeline.milliseconds(since: runStart)
         let finished = records.compactMap { $0 }
 
         var stages: [String: [String: Double]] = [:]
@@ -374,7 +374,7 @@ enum V2Main {
         if mode == .live { summary["provider"] = settings.describe()["provider"] }
         let data = try JSONSerialization.data(withJSONObject: summary, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: output.appendingPathComponent("summary.json"))
-        let nonLLM = stages[V2Pipeline.Stage.nonLLM] ?? [:]
+        let nonLLM = stages[TranslationPipeline.Stage.nonLLM] ?? [:]
         log("Done: \(finished.count) pages (\(failed.count) failed) in \(Int(wall)) ms wall; non-LLM median "
             + "\(Int(nonLLM["median"] ?? 0)) ms, p90 \(Int(nonLLM["p90"] ?? 0)) ms")
         print(output.path)
