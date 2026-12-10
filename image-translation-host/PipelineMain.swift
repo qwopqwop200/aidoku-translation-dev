@@ -241,6 +241,7 @@ enum PipelineMain {
 
         let client = RemoteTranslationClient(credentialStore: settings.credentialStore)
         let configuration = settings.configuration
+        let fallbackConfiguration = settings.fallbackConfiguration
         // Bounds concurrent provider calls (the app's shared limiter caps page calls at three).
         let gate = PipelineInstancePool([Void](repeating: (), count: settings.providerConcurrency))
         let sourceLanguage = settings.sourceLanguage, targetLanguage = settings.targetLanguage
@@ -290,7 +291,7 @@ enum PipelineMain {
                     let translated = try await gate.with { _ in
                         try await PipelineTranslation.translate(blocks.filter { ids.contains($0.id) },
                             pageSize: CGSize(width: page.width, height: page.height),
-                            client: client, configuration: configuration, sourceLanguage: sourceLanguage,
+                            client: client, configuration: configuration, fallback: fallbackConfiguration, sourceLanguage: sourceLanguage,
                             targetLanguage: targetLanguage, imageJPEG: image)
                     }
                     let byID = Dictionary(translated.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })

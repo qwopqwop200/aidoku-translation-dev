@@ -106,6 +106,7 @@ struct PipelineHostSettings {
     var credentialGeneration: UInt64?
     var allowLocalHTTP = false
     var providerConcurrency = maximumProviderConcurrency
+    var fallbackModel = ""
     /// Resolved API key; never printed or written.
     fileprivate(set) var credential = ""
 
@@ -116,6 +117,13 @@ struct PipelineHostSettings {
             credentialAccount: keyEnv, credentialGeneration: credentialGeneration ?? 0,
             reasoningEffort: reasoningEffort, timeout: timeout,
             allowsInsecureLocalhostForDevelopment: allowLocalHTTP)
+    }
+
+    /// Same server and key, the fallback model at its own reasoning default (as the app).
+    var fallbackConfiguration: RemoteTranslationConfiguration? {
+        fallbackModel.isEmpty ? nil : RemoteTranslationConfiguration(provider: .custom, apiProtocol: apiProtocol, baseURL: baseURL,
+            model: fallbackModel, credentialAccount: keyEnv, credentialGeneration: credentialGeneration ?? 0,
+            reasoningEffort: .modelDefault, timeout: 300, allowsInsecureLocalhostForDevelopment: allowLocalHTTP)
     }
 
     var credentialStore: PipelineHostCredentialStore { PipelineHostCredentialStore(account: keyEnv, secret: credential) }
@@ -242,6 +250,7 @@ struct PipelineHostSettings {
             case "--reading-direction": settings.readingDirection = try direction(try value(), "--reading-direction")
             case "--base-url": settings.baseURL = try value()
             case "--model": settings.model = try value()
+            case "--fallback-model": settings.fallbackModel = try value()
             case "--protocol": settings.apiProtocol = try choice(try value(), "--protocol")
             case "--reasoning": settings.reasoningEffort = try choice(try value(), "--reasoning")
             case "--timeout": settings.timeout = try seconds(try value(), "--timeout")
