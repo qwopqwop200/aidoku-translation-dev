@@ -242,6 +242,7 @@ enum PipelineMain {
         let client = RemoteTranslationClient(credentialStore: settings.credentialStore)
         let configuration = settings.configuration
         let fallbackConfiguration = settings.fallbackConfiguration
+        let glossaryMode = settings.glossary, glossary = HostGlossary()
         // Bounds concurrent provider calls (the app's shared limiter caps page calls at three).
         let gate = PipelineInstancePool([Void](repeating: (), count: settings.providerConcurrency))
         let sourceLanguage = settings.sourceLanguage, targetLanguage = settings.targetLanguage
@@ -288,11 +289,26 @@ enum PipelineMain {
                     let ids = eligible(blocks)
                     guard !ids.isEmpty else { return blocks }
                     let image = try await jpeg?.value
-                    let translated = try await gate.with { _ in
-                        try await PipelineTranslation.translate(blocks.filter { ids.contains($0.id) },
-                            pageSize: CGSize(width: page.width, height: page.height),
-                            client: client, configuration: configuration, fallback: fallbackConfiguration, sourceLanguage: sourceLanguage,
-                            targetLanguage: targetLanguage, imageJPEG: image)
+                    let sent = blocks.filter { ids.contains($0.id) }
+                    // A glossary run retries rate limits in place, so every page votes and reads the glossary in order.
+                    var attempt = 0
+                    let translated: [PipelineBlock]
+                    while true {
+                        let snapshot = glossaryMode.isEmpty ? nil : glossaryMode == "on" ? glossary.value : PipelineGlossary()
+                        do {
+                            translated = try await gate.with { _ in
+                                try await PipelineTranslation.translate(sent,
+                                    pageSize: CGSize(width: page.width, height: page.height),
+                                    client: client, configuration: configuration, fallback: fallbackConfiguration, sourceLanguage: sourceLanguage,
+                                    targetLanguage: targetLanguage, imageJPEG: image, glossary: snapshot) { terms in
+                                    glossary.record(terms, page: page.id, sent: snapshot?.page(sent.map(\.sourceText)) ?? [])
+                                }
+                            }
+                            break
+                        } catch RemoteTranslationError.httpStatus(429, _) where !glossaryMode.isEmpty && attempt < 6 {
+                            attempt += 1
+                            try await Task.sleep(nanoseconds: UInt64(min(60, 5 << attempt)) * 1_000_000_000)
+                        }
                     }
                     let byID = Dictionary(translated.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                     return blocks.map { ids.contains($0.id) ? byID[$0.id] ?? $0 : $0 }
@@ -448,11 +464,31 @@ enum PipelineMain {
         if mode == .live { summary["provider"] = settings.describe()["provider"] }
         let data = try JSONSerialization.data(withJSONObject: summary, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: output.appendingPathComponent("summary.json"))
+        if !glossaryMode.isEmpty {
+            try JSONEncoder().encode(glossary.value).write(to: output.appendingPathComponent("glossary.json"))
+            try JSONEncoder().encode(glossary.pages).write(to: output.appendingPathComponent("glossary-pages.json"))
+        }
         let nonLLM = stages[TranslationPipeline.Stage.nonLLM] ?? [:]
         log("Done: \(finished.count) pages (\(failed.count) failed) in \(Int(wall)) ms wall; non-LLM median "
             + "\(Int(nonLLM["median"] ?? 0)) ms, p90 \(Int(nonLLM["p90"] ?? 0)) ms")
         if let memo { log("Memo hits: \(memo.summary)") }
         print(output.path)
         return failed.isEmpty ? 0 : 1
+    }
+}
+
+/// The run's one series glossary (`--glossary`), voted by every live page.
+final class HostGlossary: @unchecked Sendable {
+    private let lock = NSLock()
+    private var glossary = PipelineGlossary()
+    private var log: [String: [String: [RemoteTranslationTerm]]] = [:]
+    var value: PipelineGlossary { lock.withLock { glossary } }
+    /// Per page: the names sent and the terms the reply listed.
+    var pages: [String: [String: [RemoteTranslationTerm]]] { lock.withLock { log } }
+    func record(_ terms: [RemoteTranslationTerm], page: String, sent: [RemoteTranslationTerm]) {
+        lock.withLock {
+            glossary.record(terms)
+            log[page] = ["sent": sent, "terms": terms]
+        }
     }
 }

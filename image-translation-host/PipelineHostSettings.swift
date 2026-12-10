@@ -107,6 +107,8 @@ struct PipelineHostSettings {
     var allowLocalHTTP = false
     var providerConcurrency = maximumProviderConcurrency
     var fallbackModel = ""
+    /// `--glossary on|collect`: the run is one series; pages vote names, "on" also sends settled names.
+    var glossary = ""
     /// Resolved API key; never printed or written.
     fileprivate(set) var credential = ""
 
@@ -251,6 +253,9 @@ struct PipelineHostSettings {
             case "--base-url": settings.baseURL = try value()
             case "--model": settings.model = try value()
             case "--fallback-model": settings.fallbackModel = try value()
+            case "--glossary":
+                settings.glossary = try value()
+                guard ["on", "collect"].contains(settings.glossary) else { throw PipelineHostError("Invalid --glossary") }
             case "--protocol": settings.apiProtocol = try choice(try value(), "--protocol")
             case "--reasoning": settings.reasoningEffort = try choice(try value(), "--reasoning")
             case "--timeout": settings.timeout = try seconds(try value(), "--timeout")
